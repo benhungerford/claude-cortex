@@ -123,68 +123,29 @@ describe('Check 1 — MCP tool advertising integrity', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Check 2 — Trigger-phrase implementation integrity
+// Check 2 — Trigger phrases
 // ---------------------------------------------------------------------------
 //
-// references/trigger-phrases.md promises that certain literal phrases route to
-// skills. The actual routing lives in hooks/user-prompt-submit (a bash script
-// with hardcoded `case` patterns). We assert that a curated, high-signal set
-// of "phrases the docs promise" each have a corresponding pattern in the hook.
-//
-// This is a REPRESENTATIVE guard, not an exhaustive extraction of the doc
-// table. Full table extraction is unreliable (placeholders like "<X>",
-// structural rows, etc.), so we lock in coverage for a hand-picked set instead.
-// The ASSERTED set below is restricted to phrases that ALREADY exist in the
-// hook today, so this test is green now and fails only if someone REMOVES that
-// coverage. Phrases the audit wants routed but that are not yet implemented
-// live in KNOWN_GAPS and are intentionally NOT asserted — a later wave (W3.x)
-// can implement them and promote them into the asserted set.
+// Claude picks a skill from its `description`, so the phrases that
+// references/trigger-phrases.md promises must be in one.
 // ---------------------------------------------------------------------------
 
-describe('Check 2 — Trigger-phrase implementation integrity', () => {
-  // Phrases the docs promise AND that the hook implements today. Each must be
-  // present (case-insensitive substring) in hooks/user-prompt-submit.
-  const ASSERTED_PHRASES = [
-    'log that',          // cortex-update-context
-    'we decided',        // cortex-update-context
-    'new blocker',       // cortex-update-context
-    "that's resolved",   // cortex-update-context (resolved capture)
-    'we got',            // cortex-update-context (W3.4 — promoted)
-    'we got the',        // cortex-update-context (W3.4 — promoted)
-    'file as a reference', // cortex-knowledge (W3.4 — promoted)
-    'status of',         // cortex-check-status
-    'where are we on',   // cortex-check-status
-    "what's blocking",   // cortex-check-status
-    'on track',          // cortex-check-status (W3.5 — promoted)
-    'catch me up',       // cortex-check-status (W3.5 — promoted)
-    'new project',       // cortex-ingest-project
-    'register this repo',// cortex-register-repo
-    'teach me',          // cortex-coach
-  ];
+describe('Check 2 — Trigger phrases', () => {
+  const PROMISED = {
+    'cortex-update-context': ['log that', 'we decided', 'new blocker', "that's resolved"],
+    'cortex-knowledge': ['file as a reference', 'worth remembering'],
+    'cortex-check-status': ['status of', 'where are we on', "what's blocking"],
+    'cortex-ingest-project': ['new project'],
+    'cortex-process-meeting': ['process this meeting'],
+    'cortex-register-repo': ['register this repo'],
+    'cortex-coach': ['teach me'],
+  };
 
-  // Phrases the audit flagged that the docs imply but the hook does NOT yet
-  // implement. Promote into ASSERTED_PHRASES once a later wave adds the
-  // matching pattern to hooks/user-prompt-submit.
-  //
-  // W3.4/W3.5 promoted the previous occupants ("we got", "we got the",
-  // "on track", "catch me up", "file as a reference") into ASSERTED_PHRASES
-  // above — there are no remaining tracked gaps in this set today.
-  const KNOWN_GAPS = [];
-  // Reference KNOWN_GAPS so it is not dead code and its intent is documented.
-  assert.ok(Array.isArray(KNOWN_GAPS));
-
-  test('every asserted trigger phrase has a matching pattern in user-prompt-submit', () => {
-    const hookPath = path.join(REPO_ROOT, 'hooks', 'user-prompt-submit');
-    const hook = fs.readFileSync(hookPath, 'utf8').toLowerCase();
-
-    const missing = ASSERTED_PHRASES.filter(
-      (phrase) => !hook.includes(phrase.toLowerCase())
-    );
-
-    assert.deepEqual(
-      missing,
-      [],
-      `Trigger phrase(s) promised by references/trigger-phrases.md have no pattern in hooks/user-prompt-submit:\n  ${missing.join('\n  ')}`
-    );
-  });
+  for (const [skill, phrases] of Object.entries(PROMISED)) {
+    test(`${skill} names its trigger phrases`, () => {
+      const text = fs.readFileSync(path.join(REPO_ROOT, 'skills', skill, 'SKILL.md'), 'utf8');
+      const description = text.match(/^description: (.*)$/m)[1].toLowerCase();
+      assert.deepEqual(phrases.filter((p) => !description.includes(p)), []);
+    });
+  }
 });

@@ -16,3 +16,6 @@ mcp-servers/cortex-vault/node_modules/
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Eval output
+evals/results/

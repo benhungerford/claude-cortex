@@ -1,9 +1,7 @@
 'use strict';
 
-const path = require('node:path');
 const { getVaultPath } = require('../lib/vault-path.js');
-const { appendFile } = require('../lib/file-ops.js');
-const { VALID_ACTIONS, formatChangelogEntry } = require('../lib/changelog-format.js');
+const { VALID_ACTIONS, formatChangelogEntry, logChange } = require('../lib/changelog-format.js');
 
 async function handler(args, vaultOverride) {
   const { action, file, dest, note, automated = false } = args;
@@ -26,11 +24,10 @@ async function handler(args, vaultOverride) {
     };
   }
 
-  const changelogPath = path.join(vault, '_changelog.txt');
-  appendFile(changelogPath, entry);
+  const written = logChange(vault, { action, file, dest, note, automated });
 
   return {
-    content: [{ type: 'text', text: entry }]
+    content: [{ type: 'text', text: written ? entry : `Already logged in the last 30 minutes: ${file}` }]
   };
 }
 

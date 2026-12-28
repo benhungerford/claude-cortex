@@ -149,135 +149,40 @@ echo "post-tool-use:"
 run_test "logs vault write" "post-tool-use" "post-tool-use-vault-write.json" "cortex-changelog"
 run_test_empty "skips non-vault" "post-tool-use" "post-tool-use-non-vault.json"
 
-echo
-echo "user-prompt-submit:"
-run_test "detects meeting" "user-prompt-submit" "user-prompt-submit-meeting.json" "cortex-process-meeting"
-run_test "detects status query" "user-prompt-submit" "user-prompt-submit-status.json" "cortex-check-status"
-run_test_empty "no match returns empty" "user-prompt-submit" "user-prompt-submit-no-match.json"
-# W2.9 — transcript detection: a Granola-style **Name:** paste (no timestamps)
-# routes to meeting at medium confidence (skill confirms file vs context).
-run_test "Granola transcript routes to meeting" "user-prompt-submit" "user-prompt-submit-transcript-granola.json" "cortex-process-meeting"
-run_test "Granola transcript is medium confidence (no timestamps)" "user-prompt-submit" "user-prompt-submit-transcript-granola.json" "confidence: medium"
-# W2.9 — a bibliography/citation paste (Author:/Title:/DOI:) shares the "Key:"
-# shape but must NOT hard-route to meeting filing.
-run_test_empty "bibliography paste does NOT route to meeting" "user-prompt-submit" "user-prompt-submit-bibliography.json"
-# W3.5 — broadened status phrasing: "on track" routes to cortex-check-status.
-run_test "status phrasing 'on track' routes to check-status" "user-prompt-submit" "user-prompt-submit-on-track.json" "cortex-check-status"
-# W3.4 — "we got the <X>" routes to cortex-update-context at medium confidence
-# (documented blocker-resolved capture, previously unimplemented).
-run_test "'we got the X' routes to update-context" "user-prompt-submit" "user-prompt-submit-we-got.json" "cortex-update-context"
-run_test "'we got the X' is medium confidence" "user-prompt-submit" "user-prompt-submit-we-got.json" "confidence: medium"
-# W3.4 — curly apostrophe (U+2019) normalization: "that’s resolved" matches the
-# same straight-apostrophe pattern as "that's resolved".
-run_test "curly-apostrophe 'that’s resolved' routes to update-context" "user-prompt-submit" "user-prompt-submit-curly-resolved.json" "cortex-update-context"
-# W3.2 — bare "reusable" no longer over-fires the knowledge skill without an anchor.
-echo '{"session_id":"t","hook_event_name":"UserPromptSubmit","user_prompt":"I built a reusable component for the navbar"}' > "$CLAUDE_PLUGIN_DATA/ups-bare-reusable.json"
-run_test_empty "bare 'reusable' does NOT fire knowledge skill" "user-prompt-submit" "ups-bare-reusable.json"
-# W3.3 — teaching-moment phrase writes a pending-signals.json producer entry.
-echo '{"session_id":"sigtest-ns","hook_event_name":"UserPromptSubmit","user_prompt":"can you explain how the auth flow works?"}' > "$CLAUDE_PLUGIN_DATA/ups-teaching.json"
-cat "$CLAUDE_PLUGIN_DATA/ups-teaching.json" | bash "$REPO_ROOT/hooks/user-prompt-submit" >/dev/null 2>&1 || true
-if [[ -s "$CLAUDE_PLUGIN_DATA/session-cache/ns/sigtest-ns/pending-signals.json" ]]; then
-    echo "  PASS: teaching moment writes namespaced pending-signals.json (W3.3)"
-    PASS=$((PASS + 1))
-else
-    echo "  FAIL: teaching moment did not write pending-signals.json"
-    FAIL=$((FAIL + 1))
-fi
+# post_write <session> <tool_input JSON> [tool] [tool_response JSON]
+post_write() {
+    printf '{"session_id":"%s","tool_name":"%s","tool_input":%s,"tool_response":%s}' \
+        "$1" "${3:-Write}" "$2" "${4:-{\}}" | bash "$REPO_ROOT/hooks/post-tool-use" 2>/dev/null || echo "HOOK_ERROR"
+}
+check() {
+    if eval "$2"; then echo "  PASS: $1"; PASS=$((PASS + 1)); else echo "  FAIL: $1"; FAIL=$((FAIL + 1)); fi
+}
+LOG="$TEST_VAULT/_changelog.txt"
+logged() { grep -c "FILE: $1 " "$LOG" || true; }
 
-echo
-echo "stop:"
-# Create fake pending file for the stop test
-mkdir -p "$CLAUDE_PLUGIN_DATA/session-cache"
-echo '[{"section": "test", "content": "## Hook Test\\nTest flush."}]' > "$CLAUDE_PLUGIN_DATA/session-cache/pending-memory.json"
-run_test "flushes pending" "stop" "stop-with-pending.json" "cortex-memory"
+for _ in 1 2 3; do post_write s1 "{\"file_path\":\"$TEST_VAULT/Work/Repeat.md\"}" >/dev/null; done
+post_write s1 "{\"file_path\":\"$TEST_VAULT/Work/Repeat.md\"}" Edit >/dev/null
+check "one file edited four times is logged once" '[[ "$(logged Repeat.md)" == 1 ]]'
 
-run_test_empty "bails on active" "stop" "stop-empty.json"
+out="$(post_write s1 "{\"file_path\":\"$TEST_VAULT/Work/Old.md\"}" Write '{"type":"update"}')"
+check "overwriting a note is logged as UPDATED" 'grep -q "UPDATED \[auto\] | FILE: Old.md" "$LOG"'
+check "an update adds nothing to the conversation" '[[ "$out" == "{}" ]]'
 
-# W3.6 — namespaced session cache: post-tool-use and stop in the SAME session
-# (same session_id) share a per-session namespace dir under session-cache/ns/.
-# A different session_id must NOT see the first session's batch.
-echo
-echo "stop/post-tool-use namespacing + batched summary (W3.2/W3.6):"
-NS_SID="nstest-$$"
-NS_PATH="$CLAUDE_PLUGIN_DATA/session-cache/ns/$NS_SID"
-mkdir -p "$NS_PATH"
-echo "$TEST_VAULT" > "$NS_PATH/vault-path.txt"
+printf '[2020-01-01 09:00] UPDATED [auto] | FILE: Aged.md | DEST: Work/ | NOTE: x\n' >> "$LOG"
+post_write s1 "{\"file_path\":\"$TEST_VAULT/Work/Aged.md\"}" Edit >/dev/null
+check "an old entry does not hide a new edit" '[[ "$(logged Aged.md)" == 2 ]]'
 
-# Two vault writes in one turn (post-tool-use), tagged with the same session_id.
-for n in 1 2; do
-  echo "{\"session_id\":\"$NS_SID\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$TEST_VAULT/NSNote$n.md\"}}" \
-    | bash "$REPO_ROOT/hooks/post-tool-use" >/dev/null 2>&1 || true
-done
+ln -s "$TEST_VAULT" "$TEST_VAULT-link"
+post_write s1 "{\"file_path\":\"$TEST_VAULT-link/Work/Linked.md\"}" >/dev/null
+rm -f "$TEST_VAULT-link"
+check "a write through a symlink to the vault is logged" 'grep -q "FILE: Linked.md | DEST: Work/ " "$LOG"'
 
-# The per-turn capture log must live under THIS session's namespace.
-if [[ -s "$NS_PATH/turn-captures.log" ]]; then
-    echo "  PASS: post-tool-use writes namespaced turn-captures.log"
-    PASS=$((PASS + 1))
-else
-    echo "  FAIL: namespaced turn-captures.log missing"
-    FAIL=$((FAIL + 1))
-fi
+python3 -c "import json,sys; print(json.dumps({'session_id':'s1','tool_name':'Write','tool_input':{'file_path':sys.argv[1],'content':'x'*3000000}}))" \
+    "$TEST_VAULT/Work/Huge.md" | bash "$REPO_ROOT/hooks/post-tool-use" >/dev/null 2>&1 || true
+check "a 3 MB write is logged" '[[ "$(logged Huge.md)" == 1 ]]'
 
-# A concurrent session (different session_id) writes into its OWN namespace and
-# must not append to the first session's capture log.
-OTHER_SID="other-$$"
-OTHER_PATH="$CLAUDE_PLUGIN_DATA/session-cache/ns/$OTHER_SID"
-mkdir -p "$OTHER_PATH"
-echo "$TEST_VAULT" > "$OTHER_PATH/vault-path.txt"
-echo "{\"session_id\":\"$OTHER_SID\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$TEST_VAULT/OtherNote.md\"}}" \
-    | bash "$REPO_ROOT/hooks/post-tool-use" >/dev/null 2>&1 || true
-# First session's log still has exactly 2 lines (untouched by the other session).
-ns1_lines="$(grep -c '' "$NS_PATH/turn-captures.log" 2>/dev/null | tr -dc '0-9' || true)"
-other_lines="$(grep -c '' "$OTHER_PATH/turn-captures.log" 2>/dev/null | tr -dc '0-9' || true)"
-if [[ "${ns1_lines:-0}" == "2" && "${other_lines:-0}" == "1" ]]; then
-    echo "  PASS: concurrent session writes its own namespace (no clobber)"
-    PASS=$((PASS + 1))
-else
-    echo "  FAIL: concurrent session clobbered (ns1=$ns1_lines other=$other_lines)"
-    FAIL=$((FAIL + 1))
-fi
-
-# Stop (same session) must emit ONE batched summary listing both writes, then
-# clear the capture log — even with no pending memory to flush.
-ns_stop_out=$(echo "{\"session_id\":\"$NS_SID\",\"stop_hook_active\":false}" \
-    | bash "$REPO_ROOT/hooks/stop" 2>/dev/null || echo "HOOK_ERROR")
-if echo "$ns_stop_out" | grep -q "2 vault write(s) this turn"; then
-    echo "  PASS: stop emits ONE batched summary of the turn's writes"
-    PASS=$((PASS + 1))
-else
-    echo "  FAIL: stop did not emit batched summary"
-    echo "    Got: $(echo "$ns_stop_out" | head -2)"
-    FAIL=$((FAIL + 1))
-fi
-if [[ ! -e "$NS_PATH/turn-captures.log" ]]; then
-    echo "  PASS: stop clears its own turn-captures.log"
-    PASS=$((PASS + 1))
-else
-    echo "  FAIL: stop did not clear the capture log"
-    FAIL=$((FAIL + 1))
-fi
-
-# W3.2 — flushed memory CONTENT (not just a count) appears in the stop summary.
-python3 -c "import json; json.dump([{'section':'Facts','content':'NSFlushFact alpha'}], open('$NS_PATH/pending-memory.json','w'))"
-ns_flush_out=$(echo "{\"session_id\":\"$NS_SID\",\"stop_hook_active\":false}" \
-    | bash "$REPO_ROOT/hooks/stop" 2>/dev/null || echo "HOOK_ERROR")
-if echo "$ns_flush_out" | grep -q "NSFlushFact alpha"; then
-    echo "  PASS: stop summary includes flushed memory content"
-    PASS=$((PASS + 1))
-else
-    echo "  FAIL: stop summary omitted flushed content"
-    echo "    Got: $(echo "$ns_flush_out" | head -2)"
-    FAIL=$((FAIL + 1))
-fi
-# 2.0.0 — the flush is visible to the user as one systemMessage line.
-visible=$(printf '%s' "$ns_flush_out" | python3 -c "import json,sys; print(json.load(sys.stdin).get('systemMessage',''))" 2>/dev/null || true)
-if [[ "$visible" == "Cortex saved 1 update(s) to memory.md: NSFlushFact alpha" ]]; then
-    echo "  PASS: stop shows a one-line systemMessage for the memory flush"
-    PASS=$((PASS + 1))
-else
-    echo "  FAIL: stop systemMessage missing or wrong: '$visible'"
-    FAIL=$((FAIL + 1))
-fi
+check "only SessionStart and PostToolUse hooks are registered" \
+    '[[ "$(python3 -c "import json;print(*sorted(json.load(open(\"$REPO_ROOT/hooks/hooks.json\"))[\"hooks\"]))")" == "PostToolUse SessionStart" ]]'
 
 echo
 echo "boot-context.py:"
@@ -561,8 +466,9 @@ fi
 
 # Test 11: hub-schema parser agreement (W1.1).
 # Python parse_hub and JS read_hub must extract the SAME blockers/questions
-# from the same canonical pipe-table hub — the cross-language guard that keeps
-# the two parsers from drifting apart again.
+# from the same hub, and the same items from every format in
+# tests/fixtures/hubs — the cross-language guard that keeps the two parsers from
+# drifting apart again.
 echo
 echo "hub-schema parser agreement (Python parse_hub == JS read_hub):"
 FIXTURE_VAULT="$REPO_ROOT/mcp-servers/cortex-vault/tests/fixtures/vault"
@@ -589,8 +495,23 @@ node_src = (
 node = subprocess.run(["node", "-e", node_src, proj, vault], cwd=mcp_dir,
                       capture_output=True, text=True)
 js_set = json.loads(node.stdout.strip())
-if py_set == js_set and py_set["blockers"]:
-    print("OK " + json.dumps(py_set))
+import glob, os
+hubs = sorted(glob.glob(os.path.join(os.path.dirname(bc_path), "..", "..", "tests", "fixtures", "hubs", "*.md")))
+items_src = (
+    "const h=require('./lib/hub-schema.js'),fs=require('fs');"
+    "console.log(JSON.stringify(process.argv.slice(1).map(f=>{const t=fs.readFileSync(f,'utf8');"
+    "return [h.hubIsReadable(t),h.parseHubItems(t).map(i=>[i.id,i.text,i.blocker,i.open])]})));"
+)
+js_items = json.loads(subprocess.run(["node", "-e", items_src, *hubs], cwd=mcp_dir,
+                                     capture_output=True, text=True).stdout)
+for f, js_hub in zip(hubs, js_items):
+    found, items = bc.parse_hub_items(open(f, encoding="utf-8").read())
+    py_hub = [found, [[i["id"], i["text"], i["blocker"], i["open"]] for i in items]]
+    if py_hub != js_hub:
+        print("MISMATCH %s py=%s js=%s" % (os.path.basename(f), py_hub, js_hub))
+        sys.exit()
+if hubs and py_set == js_set and py_set["blockers"]:
+    print("OK, %d hub formats, " % len(hubs) + json.dumps(py_set))
 else:
     print("MISMATCH py=%s js=%s err=%s" % (json.dumps(py_set), json.dumps(js_set), node.stderr.strip()))
 PYEOF

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { getVaultPath, resolveInsideVault, VaultPathError } = require('../lib/vault-path.js');
 const { readFile } = require('../lib/file-ops.js');
 const { extractFrontmatter } = require('../lib/yaml.js');
-const { parseQuestionBlockerRows, classifyRows } = require('../lib/hub-schema.js');
+const { readQuestionsAndBlockers, hubIsReadable } = require('../lib/hub-schema.js');
 
 function findProjectContextFile(dirPath) {
   let entries;
@@ -40,14 +40,6 @@ function extractSection(body, sectionName) {
   }
 
   return sectionLines.join('\n').trim();
-}
-
-// Open Questions & Blockers come from the canonical pipe-table (hub-schema.js),
-// the same representation boot-context.py's parse_hub reads. classifyRows()
-// splits blockers (Type Dependency/Internal/Unknown) from questions and skips
-// resolved rows.
-function extractQuestionsAndBlockers(body) {
-  return classifyRows(parseQuestionBlockerRows(body));
 }
 
 async function handler(args, vaultOverride) {
@@ -93,7 +85,7 @@ async function handler(args, vaultOverride) {
 
   const { frontmatter, body } = extractFrontmatter(content);
 
-  const { openQuestions, blockers } = extractQuestionsAndBlockers(body);
+  const { openQuestions, blockers } = readQuestionsAndBlockers(body);
   const result = {
     project: frontmatter?.project || null,
     client: frontmatter?.client || null,
@@ -101,6 +93,7 @@ async function handler(args, vaultOverride) {
     launch: frontmatter?.launch || null,
     open_questions: openQuestions,
     blockers: blockers,
+    questions_and_blockers_readable: hubIsReadable(body),
     current_phase: extractSection(body, 'Current Phase') || null,
     key_decisions: extractSection(body, 'Key Decisions') || null,
     file: contextFileName

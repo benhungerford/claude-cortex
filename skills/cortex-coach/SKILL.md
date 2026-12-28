@@ -21,7 +21,7 @@ What coaching learns about the user (what they struggle with, what they've maste
 
 - `Knowledge Base/Growth/_profile.md`: preferences, strengths, growth edges, calibration notes.
 - `Knowledge Base/Growth/_goals.md`: the user's stated goals.
-- `Knowledge Base/Growth/_signals.log`: teaching moments. The UserPromptSubmit hook tags them, the Stop hook logs them, and this skill appends its own. Read the last 90 days at most.
+- `Knowledge Base/Growth/_signals.log`: teaching moments. This skill appends them. Read the last 90 days at most.
 - Vault activity: `_changelog.txt`, project hubs, and what's already in `Knowledge Base/`.
 
 ## Tools

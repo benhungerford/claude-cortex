@@ -4,36 +4,41 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { getVaultPath } = require('../lib/vault-path.js');
-const { openDb, indexFreshness } = require('../lib/search-db.js');
-const { embed } = require('../lib/embeddings.js');
+const { openDb } = require('../lib/search-db.js');
+const { embedWithTimeout } = require('../lib/embeddings.js');
+const { searchWords, queryWords } = require('../lib/word-search.js');
 const {
   parseFrontmatter,
   projectSegment,
   buildScopeMatcher,
-  indexVault
+  refreshIndex
 } = require('../lib/indexer.js');
 
 const SNIPPET_LEN = 200;
 
-// Self-heal opt-out — mirrors recall_related. On hookless surfaces (Cowork,
-// iPad) the post-tool-use re-embed hook never fires, so search self-heals a
-// stale index; strict users can disable it with this env var.
-function autoReindexDisabled() {
-  const v = process.env.CORTEX_NO_AUTO_REINDEX;
-  return v === '1' || v === 'true' || v === 'yes';
-}
+// When is there no answer? Return nothing unless one leading passage holds most
+// of the question's words, or some note is close enough in meaning. Both cutoffs
+// come from the audit questions; rerun eval/search.js after changing either.
+const MIN_WORD_COVERAGE = 0.7;
+const MIN_MEANING = 0.425;
+// A note this close in meaning takes the last place when no word search found it.
+const STRONG_MEANING = 0.5;
 
-// W2.3 — explicit search keeps a lower floor than ambient recall: the user
-// asked, so we tolerate weaker matches. Still server-side-enforced.
-const DEFAULT_MIN_SCORE = 0.5;
+const clean = (text) => text.replace(/\s+/g, ' ').trim();
+const clip = (text) => (text.length > SNIPPET_LEN ? text.slice(0, SNIPPET_LEN) + '…' : text);
 
-function buildSnippet(vaultPath, relPath) {
+// The matching words in context, or the start of the note for a meaning match.
+function buildSnippet(db, vaultPath, hit, wordsQuery) {
+  if (hit.passageId && wordsQuery) {
+    const row = db.prepare(
+      `SELECT snippet(passage_words, 1, '', '', '…', 40) AS text
+       FROM passage_words WHERE passage_words MATCH ? AND rowid = ?`
+    ).get(wordsQuery, BigInt(hit.passageId));
+    if (row) return clean(row.text);
+  }
   try {
-    const abs = path.join(vaultPath, relPath);
-    const content = fs.readFileSync(abs, 'utf8');
-    const { body } = parseFrontmatter(content);
-    const clean = body.replace(/^#+\s+.*$/m, '').replace(/\s+/g, ' ').trim();
-    return clean.length > SNIPPET_LEN ? clean.slice(0, SNIPPET_LEN) + '…' : clean;
+    const content = fs.readFileSync(path.join(vaultPath, hit.path), 'utf8');
+    return clip(clean(parseFrontmatter(content).body.replace(/^#+\s+.*$/m, '')));
   } catch {
     return '';
   }
@@ -59,9 +64,10 @@ async function handler(args, vaultOverride) {
   }
 
   const k = Math.max(1, Math.min(50, Number(limit) || 5));
-  const minScore =
+  // An explicit min_score is a floor on every result, in place of the cutoffs.
+  const floor =
     args.min_score === undefined || args.min_score === null
-      ? DEFAULT_MIN_SCORE
+      ? null
       : Math.max(0, Math.min(1, Number(args.min_score)));
   const includePaths = resolveIncludePaths(args);
   const inScope = buildScopeMatcher(includePaths);
@@ -74,12 +80,10 @@ async function handler(args, vaultOverride) {
     };
   }
 
-  const vector = await embed(query);
   const db = openDb(vault);
 
   try {
-    // W2.2 — distinguish a never-built index from a real no-match.
-    const freshness = indexFreshness(vault, db);
+    const freshness = await refreshIndex(vault, db);
     if (freshness.empty) {
       return {
         content: [
@@ -91,7 +95,7 @@ async function handler(args, vaultOverride) {
                 count: 0,
                 results: [],
                 index_empty: true,
-                note: 'Semantic index is empty — run /cortex-index to build it.'
+                note: 'Search index is empty — run /cortex-index to build it.'
               },
               null,
               2
@@ -101,50 +105,74 @@ async function handler(args, vaultOverride) {
       };
     }
 
-    // Self-heal a stale index before querying (see recall_related for the full
-    // rationale). The incremental indexer hash-skips unchanged notes, so this is
-    // cheap and keeps explicit search current on hookless surfaces. Best-effort.
-    let healed = false;
-    if (freshness.stale && !autoReindexDisabled()) {
-      try {
-        await indexVault(vault);
-        healed = true;
-      } catch (e) {
-        process.stderr.write(`[cortex-vault] auto-reindex skipped: ${e.message}\n`);
+    // Exact words first.
+    const words = searchWords(db, query, { inScope });
+
+    // Then meaning. Without the model, word search still answers.
+    const { vector } = await embedWithTimeout(query);
+    const meaning = vector
+      ? db
+          .prepare(
+            `SELECT n.id AS id, n.path AS path, n.title AS title, v.distance AS distance
+             FROM vec_notes v
+             JOIN notes n ON n.id = v.rowid
+             WHERE v.embedding MATCH ? AND v.k = ?
+             ORDER BY v.distance`
+          )
+          .all(vector, includePaths.length > 0 ? 4096 : 50)
+          .filter((r) => inScope(r.path))
+          .map((r) => ({ ...r, score: 1 - r.distance / 2 }))
+      : [];
+    const scoreOf = (id) => {
+      if (!vector) return null;
+      const row = db
+        .prepare('SELECT vec_distance_l2(embedding, ?) AS d FROM vec_notes WHERE rowid = ?')
+        .get(vector, BigInt(id));
+      return row ? 1 - row.d / 2 : null;
+    };
+
+    const closest = meaning[0];
+    const answerable = floor !== null || words.coverage >= MIN_WORD_COVERAGE ||
+      (closest !== undefined && closest.score >= MIN_MEANING);
+
+    let hits = [];
+    if (answerable) {
+      const minMeaning = floor === null ? MIN_MEANING : floor;
+      const seen = new Set(words.hits.map((h) => h.id));
+      hits = [
+        ...words.hits.map((h) => ({ ...h, match: 'words' })),
+        ...meaning
+          .filter((h) => !seen.has(h.id) && h.score >= minMeaning)
+          .map((h) => ({ ...h, match: 'meaning' }))
+      ].map((h) => ({ ...h, score: h.score === undefined ? scoreOf(h.id) : h.score }));
+      if (floor !== null) hits = hits.filter((h) => h.score !== null && h.score >= floor);
+
+      const top = hits.slice(0, k);
+      if (k > 1 && closest && closest.score >= STRONG_MEANING && !top.some((h) => h.id === closest.id)) {
+        top[Math.min(top.length, k - 1)] = { ...closest, match: 'meaning' };
       }
+      hits = top;
     }
 
-    // Fetch extra so scope/score filtering doesn't starve k.
-    const fetchK = Math.min(50, k + includePaths.length + 10);
-    const rows = db
-      .prepare(
-        `SELECT n.path AS path, n.title AS title, v.distance AS distance
-         FROM vec_notes v
-         JOIN notes n ON n.id = v.rowid
-         WHERE v.embedding MATCH ? AND v.k = ?
-         ORDER BY v.distance`
-      )
-      .all(vector, fetchK);
+    const wordsQuery = queryWords(query).map((w) => `"${w}"`).join(' OR ');
+    const results = hits.map((h) => ({
+      path: h.path,
+      project: projectSegment(h.path), // W2.3 — attribution
+      title: h.title,
+      match: h.match,
+      score: h.score === null ? null : Number(h.score.toFixed(4)),
+      snippet: buildSnippet(db, vault, h, wordsQuery)
+    }));
 
-    const results = rows
-      .filter((r) => inScope(r.path)) // W2.3 — server-side scope enforcement
-      .map((r) => ({
-        path: r.path,
-        project: projectSegment(r.path), // W2.3 — attribution
-        title: r.title,
-        score: Number((1 - r.distance / 2).toFixed(4)),
-        snippet: buildSnippet(vault, r.path)
-      }))
-      .filter((r) => r.score >= minScore) // W2.3 — server-side min_score
-      .slice(0, k);
-
-    const payload = { query, count: results.length, results, min_score: minScore };
+    const payload = { query, count: results.length, results };
+    if (floor !== null) payload.min_score = floor;
     if (includePaths.length > 0) payload.scope = includePaths;
-    if (healed) {
+    if (!vector) payload.meaning_unavailable = true;
+    if (freshness.healed) {
       payload.index_refreshed = true;
     } else if (freshness.stale) {
       payload.index_stale = true;
-      payload.note = 'Semantic index may be stale — run /cortex-index to refresh.';
+      payload.note = 'Search index may be stale — run /cortex-index to refresh.';
     }
 
     return {
@@ -158,7 +186,7 @@ async function handler(args, vaultOverride) {
 module.exports = {
   name: 'search_vault',
   description:
-    'Semantic search over the vault. Returns notes most related in meaning to the query, not keyword matches. Use when the user asks to find something and you do not know exactly where it lives. Use include_paths/scope to restrict to a project subtree and min_score to raise the relevance floor.',
+    'Search the whole vault by exact words first, then by meaning. Returns the best notes with the matching text, or nothing when the vault does not seem to cover the question. Use when the user asks to find something and you do not know exactly where it lives. Keep names and unusual words from the question in the query. Use include_paths/scope to restrict to a project subtree.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -183,8 +211,7 @@ module.exports = {
       },
       min_score: {
         type: 'number',
-        description: 'Minimum similarity score (0–1) a result must meet, enforced server-side. Default ~0.5 for explicit search.',
-        default: DEFAULT_MIN_SCORE
+        description: 'Optional floor (0–1) on how close in meaning every result must be. Leave it out to use the built-in cutoffs.'
       }
     },
     required: ['query']

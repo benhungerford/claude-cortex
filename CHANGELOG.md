@@ -1,5 +1,15 @@
 # Claude Cortex Plugin — Changelog
 
+## Unreleased — version 3, stages 1 and 2
+
+- **Hubs in either format.** Cortex reads hubs that keep separate `## Open Questions` and `## Active Blockers` lists as well as the table, and adds each new item in the hub's own format, above the footer. Before, a new blocker could land below the footer or start a second section. `open_question` changes only the `updated` line of the frontmatter. See `references/hub-schema.md`.
+- **`Blocker` counts as a blocker.** Table rows with that Type were read as questions. Statuses such as "✅ Resolved 2026-08-07" now count as resolved.
+- **Search looks for exact words first, then meaning.** It covers whole notes instead of the first 2,000 characters, quotes the matching passage, and returns nothing when the vault doesn't seem to have an answer. Existing indexes upgrade on the first search without re-embedding.
+- **The search index keeps itself current.** Edits made by hand in Obsidian are picked up. It used to notice only changes that reached `_changelog.txt`.
+- **Two hooks removed.** `user-prompt-submit` read the wrong field, so it never fired. `stop` forced an extra reply after each turn that wrote to the vault. Skills still trigger from their descriptions, and `update_memory` still saves to `memory.md`.
+- **Fewer repeated log lines.** An edit is logged once per file in 30 minutes, and an entry with a real note replaces the automatic one. Overwriting a note is logged as UPDATED. Vaults reached through a symlink, and very large notes, are now logged.
+- **Evals.** `evals/` holds eight graded jobs on a made-up vault, and two checks to run on a copy of your own. See `evals/README.md`.
+
 ## v2.0.0 — 2026-11-21
 
 **Updated for compatibility with Claude Opus 5.5 and Fable 5.2.**

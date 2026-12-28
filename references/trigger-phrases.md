@@ -1,6 +1,6 @@
 # Trigger phrases
 
-Which input routes to which skill. The literal phrases live in two places that matter: each skill's `description` (what Claude's skill loader sees) and the patterns in `hooks/user-prompt-submit`, which add a `<cortex-hint>skill:<name></cortex-hint>` to the prompt. When they disagree, the hook's patterns are what actually fire. This file keeps what neither of those holds: the routing map, structural signals, and how to break ties.
+Which input routes to which skill. The literal phrases live in each skill's `description`, which is what Claude's skill loader sees. This file keeps what the descriptions don't hold: the routing map, structural signals, and how to break ties.
 
 ## Routing map
 
@@ -40,4 +40,4 @@ Case-insensitive, punctuation ignored, curly apostrophes treated as straight. Pr
 
 ## Adding a skill
 
-Add a row here, put the same phrases in the skill's `description`, add the patterns to `hooks/user-prompt-submit`, add a scenario to `tests/scenarios.md`, and update the tie-break rules if the new trigger overlaps an old one.
+Add a row here, put the same phrases in the skill's `description`, add a scenario to `tests/scenarios.md`, and update the tie-break rules if the new trigger overlaps an old one.

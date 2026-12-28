@@ -3,9 +3,8 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { getVaultPath, resolveInsideVault, VaultPathError } = require('../lib/vault-path.js');
-const { readFile, appendFile } = require('../lib/file-ops.js');
-const { extractFrontmatter, stringifyYaml } = require('../lib/yaml.js');
-const { formatChangelogEntry } = require('../lib/changelog-format.js');
+const { readFile } = require('../lib/file-ops.js');
+const { logChange } = require('../lib/changelog-format.js');
 const { addRow, resolveRow } = require('../lib/hub-schema.js');
 const { updateFileAtomic, ConcurrencyError } = require('../lib/file-ops.js');
 
@@ -28,11 +27,21 @@ function findProjectContextFile(dirPath) {
   return match || null;
 }
 
-// Hub reads/writes go through the canonical pipe-table (lib/hub-schema.js).
-// add  -> append a new "Open" row to "## Open Questions & Blockers".
-// resolve -> REMOVE the matched row entirely (Blocker-Resolved Rule); the
-//            removed text is logged to the Changelog, never left as a
-//            strikethrough row.
+// Hub writes go through lib/hub-schema.js, which keeps the hub's own format.
+// A table row or a blocker is removed when resolved; a checkbox question is
+// ticked. Either way the resolution is logged to _changelog.txt.
+
+// Change only the `updated:` line. Rewriting the whole frontmatter would
+// reformat the user's quoting and lists.
+function touchUpdated(content) {
+  const m = content.match(/^---\n([\s\S]*?)\n---(?=\n|$)/);
+  if (!m) return `---\nupdated: ${todayDateStr()}\n---\n${content}`;
+  const line = `updated: ${todayDateStr()}`;
+  const fm = /^updated:.*$/m.test(m[1])
+    ? m[1].replace(/^updated:.*$/m, line)
+    : `${m[1]}\n${line}`;
+  return `---\n${fm}\n---${content.slice(m[0].length)}`;
+}
 
 async function handler(args, vaultOverride) {
   const { project_path, action, text, resolution, type, owner } = args;
@@ -106,32 +115,25 @@ async function handler(args, vaultOverride) {
   // Hub read-modify-write is guarded by updateFileAtomic (advisory lock + CAS)
   // so two concurrent add/resolve calls on the same hub can't lose a write
   // (W3.7). Validation results surface via the closure vars below.
-  let removedText = null;
+  let closed = null;
   let opError = null;
 
   const transform = (content) => {
-    const { frontmatter, body } = extractFrontmatter(content);
-    let newBody;
     if (action === 'add') {
-      newBody = addRow(body, { question: text, type: type || 'Question', owner: owner || '' });
-    } else {
-      // resolve — remove the row entirely
-      const res = resolveRow(body, text);
-      if (res.notFound) {
-        opError = `No matching open question or blocker found for: "${text}"`;
-        return null; // abort the write
-      }
-      if (res.error === 'ambiguous') {
-        opError = `"${text}" matches multiple rows; be more specific. Candidates:\n` +
-          res.candidates.map((c) => `  - ${c}`).join('\n');
-        return null; // abort the write
-      }
-      newBody = res.content;
-      removedText = res.removed;
+      return touchUpdated(addRow(content, { question: text, type: type || 'Question', owner: owner || '' }));
     }
-    const updatedFrontmatter = { ...frontmatter, updated: todayDateStr() };
-    const yamlStr = stringifyYaml(updatedFrontmatter).trimEnd();
-    return `---\n${yamlStr}\n---\n${newBody}`;
+    const res = resolveRow(content, text, { resolution });
+    if (res.notFound) {
+      opError = `No matching open question or blocker found for: "${text}"`;
+      return null; // abort the write
+    }
+    if (res.error === 'ambiguous') {
+      opError = `"${text}" matches multiple rows; be more specific. Candidates:\n` +
+        res.candidates.map((c) => `  - ${c}`).join('\n');
+      return null; // abort the write
+    }
+    closed = res;
+    return touchUpdated(res.content);
   };
 
   try {
@@ -150,18 +152,16 @@ async function handler(args, vaultOverride) {
     return { content: [{ type: 'text', text: opError }], isError: true };
   }
 
-  // Append changelog entry via shared formatter.
+  // Append changelog entry via the shared logger.
   const noteText = action === 'add'
     ? `Added open question: "${text}"`
-    : `Resolved & removed "${removedText}": ${resolution}`;
-  const entry = formatChangelogEntry({
+    : `${closed.ticked ? 'Resolved' : 'Resolved & removed'} "${closed.closed}": ${resolution}`;
+  logChange(vault, {
     action: 'UPDATED',
     file: contextFileName,
     dest: `${project_path}/`,
     note: noteText
   });
-  const changelogPath = path.join(vault, '_changelog.txt');
-  appendFile(changelogPath, entry);
 
   return {
     content: [{
@@ -197,7 +197,7 @@ module.exports = {
       },
       type: {
         type: 'string',
-        description: 'Optional (add only): row Type. Dependency/Internal/Unknown classify as blockers; anything else (default "Question") as an open question.'
+        description: 'Optional (add only): row Type. Blocker/Dependency/Internal/Unknown classify as blockers; anything else (default "Question") as an open question.'
       },
       owner: {
         type: 'string',

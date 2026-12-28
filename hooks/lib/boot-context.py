@@ -526,56 +526,16 @@ def parse_hub(vault_path, project_entry):
                     result["stage"] = cap_text(cells[0], 80)
                     break
 
-    # Parse Open Questions & Blockers table (heading may carry an emoji).
-    oq_section = re.search(
-        r'^## [^\n]*Open Questions & Blockers\s*\n\|[^\n]*\n\|[-| ]+\n((?:\|[^\n]*\n)*)',
-        content,
-        re.MULTILINE,
-    )
-    if oq_section:
-        result["parsed"]["blockers"] = True
-        rows = oq_section.group(1).strip().split("\n")
-        for row in rows:
-            cells = [c.strip() for c in row.split("|")[1:-1]]
-            if len(cells) < 5:
-                continue
-            question = cells[1]
-            typ = cells[2]
-            status = cells[4]
-            if not question or status.lower() == "resolved":
-                continue
-            if typ in ("Dependency", "Internal", "Unknown"):
-                result["blockers"].append(cap_text(question, 160))
-            else:
-                result["open_questions"].append(cap_text(question, 160))
-
-    # Hub-format list sections (.claude/rules/hub-format.md in Ben's vault):
-    #   ## Active Blockers
-    #   - **BLK-02** · opened 2026-04-10 · blocks: Launch · Awaiting credentials
-    #   ## Open Questions
-    #   - [ ] **OQ-13** · 2026-04-15 · Sage webhook auth model?
-    blk = _section_lines(content, "Active Blockers")
-    if blk is not None:
-        for line in blk:
-            m = re.match(r'^\s*-\s+\*\*(BLK-[\w-]+)\*\*(.*)$', line)
-            if not m:
-                continue
-            # Only a section with BLK ids counts as parsed; a table or loose
-            # bullets would otherwise read as "0 blockers".
-            result["parsed"]["blockers"] = True
-            if re.search(r'\*\*resolved|\bresolved \d{4}-\d{2}-\d{2}|^\s*~~',
-                         m.group(2), re.IGNORECASE):
-                continue
-            fields = [f.strip() for f in re.split(r'\s[·|]\s', m.group(2)) if f.strip()]
-            desc = [f for f in fields if not re.match(
-                r'^(opened|last-touched)\s|^(blocks|attributable-to):|^self-gate$', f, re.IGNORECASE)]
-            text = " · ".join(desc).strip(" ·") or m.group(1)
-            result["blockers"].append(cap_text(f"{m.group(1)}: {text}", 160))
-    oq = _section_lines(content, "Open Questions", exact=True)
-    if oq is not None:
-        for line in oq:
-            if re.match(r'^\s*-\s+\[ \]\s+', line):
-                result["open_questions"].append(cap_text(re.sub(r'^\s*-\s+\[ \]\s+', '', line), 160))
+    # Open questions and blockers, in whichever format the hub uses.
+    found, items = parse_hub_items(content)
+    result["parsed"]["blockers"] = found
+    for it in items:
+        if not it["open"]:
+            continue
+        if it["blocker"]:
+            result["blockers"].append(cap_text(_blocker_label(it), 160))
+        else:
+            result["open_questions"].append(cap_text(it["text"], 160))
 
     # Recent decisions from project Changelog.md, newest first.
     changelog_path = os.path.join(
@@ -598,24 +558,150 @@ def parse_hub(vault_path, project_entry):
     return result
 
 
-def _section_lines(content, title, exact=False):
-    """Lines of the `## ` section whose heading contains `title` (or equals it
-    after stripping, with exact=True). None if there is no such section."""
-    lines = content.split("\n")
-    for i, line in enumerate(lines):
-        if not line.startswith("## "):
-            continue
-        # Drop a leading emoji or symbol ("## ❓ Open Questions").
-        head = re.sub(r'^[^\w]+', '', line[3:].strip())
-        hit = head.lower() == title.lower() if exact else title.lower() in head.lower()
-        if hit:
-            out = []
-            for l in lines[i + 1:]:
-                if l.startswith("## "):
-                    break
-                out.append(l)
-            return out
+# ── Hub questions and blockers ───────────────────────────────────────────────
+# Python copy of parseHubItems in mcp-servers/cortex-vault/lib/hub-schema.js.
+# The rules are in references/hub-schema.md. tests/run-hook-tests.sh checks that
+# both give the same items for tests/fixtures/hubs/*.md.
+
+_BLOCKER_TYPES = ("dependency", "internal", "unknown", "blocker")
+_LIST_ITEM = re.compile(r'^ ?([-*+]|\d+[.)])\s+(.*)$')
+
+
+def _section_kind(heading):
+    h = re.sub(r'^[^a-z]+', '', heading.lower())
+    if re.match(r'(open )?questions? *(&|/|and) *(active |open )?blockers?\b', h):
+        return "combined"
+    if re.match(r'(active |current |open )?blockers? *(&|/|and) *(open )?questions?\b', h):
+        return "combined"
+    if re.match(r'open questions?\b', h):
+        return "questions"
+    if re.match(r'(active |current |open )?blockers?\b', h):
+        return "blockers"
     return None
+
+
+def _split_cells(line):
+    line = re.sub(r'^\|', '', line.strip())
+    line = re.sub(r'(?<!\\)\|$', '', line)
+    return [c.strip() for c in re.split(r'(?<!\\)\|', line)]
+
+
+def _status_is_resolved(status):
+    s = (status or "").strip().lower()
+    words = re.sub(r'^[^a-z]+', '', s)
+    if re.match(r'(resolved|closed|done|complete|completed|superseded|cancelled|canceled)\b', words):
+        return True
+    return s.startswith(("✅", "🟢")) and not words.startswith("open")
+
+
+def _is_placeholder(text):
+    return bool(re.match(
+        r'[*_(\s]*(none|n/a|no (open|active|current) (questions|blockers))\b', text, re.IGNORECASE))
+
+
+def _list_item_is_resolved(text, is_blocker):
+    if (re.match(r'(\*\*[A-Z]+-[\w-]+\*\*\s*·?\s*)?~~', text)
+            and not re.search(r'~~\s*\*\*(re-?framed|reopened)', text, re.IGNORECASE)):
+        return True
+    if re.search(r'\*\*\W*(resolved|closed)\b', text, re.IGNORECASE):
+        return True
+    return is_blocker and bool(re.search(r'\bresolved \d{4}-\d{2}-\d{2}', text, re.IGNORECASE))
+
+
+def _hub_sections(lines):
+    found, current = [], None
+    for i, line in enumerate(lines):
+        if not re.match(r'##? ', line):
+            continue
+        if current:
+            current["end"] = i
+            current = None
+        heading = re.sub(r'^#+ ', '', line).strip()
+        kind = _section_kind(heading) if line.startswith("## ") else None
+        if kind:
+            current = {"kind": kind, "start": i, "end": len(lines),
+                       "detail": bool(re.search(r'\bdetails?\b', heading, re.IGNORECASE))}
+            found.append(current)
+    # A "... Detail" section repeats items listed elsewhere.
+    return [s for s in found if not s["detail"]] or found
+
+
+def _section_items(lines, section):
+    items, cols = [], None
+    for line in lines[section["start"] + 1:section["end"]]:
+        if line.strip().startswith("|"):
+            if re.match(r'\s*\|[\s|:-]*-[\s|:-]*$', line):
+                continue
+            cells = _split_cells(line)
+            if cols is None:
+                def find(pattern, fallback=-1):
+                    return next((i for i, c in enumerate(cells)
+                                 if re.search(pattern, c, re.IGNORECASE)), fallback)
+                cols = {"text": find(r'question|blocker|item|issue', 1), "type": find(r'^type$'),
+                        "status": find(r'^status$')}
+                continue
+
+            def cell(key):
+                i = cols[key]
+                return cells[i] if 0 <= i < len(cells) else ""
+            items.append({
+                "id": None, "text": cell("text"),
+                "blocker": section["kind"] == "blockers" or cell("type").lower() in _BLOCKER_TYPES,
+                "open": not _status_is_resolved(cell("status")),
+            })
+            continue
+        cols = None
+        m = None if re.match(r'\s*([-*_])(\s*\1){2,}\s*$', line) else _LIST_ITEM.match(line)
+        if not m or not m.group(2).strip():
+            continue
+        text, ticked = m.group(2).strip(), False
+        box = re.match(r'\[([ xX-])\]\s*(.*)$', text)
+        if box:
+            ticked, text = box.group(1) != " ", box.group(2).strip()
+        if not text or (not box and _is_placeholder(text)):
+            continue
+        id_match = re.match(r'(?:~~)?\*\*([A-Z]+-[\w-]+)\*\*', text)
+        item_id = id_match.group(1) if id_match else None
+        blocker = (section["kind"] == "blockers" or (item_id or "").startswith("BLK-")
+                   or (section["kind"] == "combined"
+                       and bool(re.match(r'\W*blocker\b', text, re.IGNORECASE))))
+        items.append({
+            "id": item_id,
+            "text": text.replace("**%s**" % item_id, item_id, 1) if item_id else text,
+            "blocker": blocker,
+            "open": not ticked and not _list_item_is_resolved(text, blocker),
+        })
+    return items
+
+
+def _has_unread_text(lines, section):
+    """Loose sentences and no items: reporting "0 blockers" would be wrong."""
+    if _section_items(lines, section):
+        return False
+    return any(
+        l.strip() and not re.match(r'\s*([|>#*_-]|<!--)', l) and not _is_placeholder(l)
+        for l in lines[section["start"] + 1:section["end"]])
+
+
+def parse_hub_items(content):
+    """(found, items). found is False when there is no section Cortex can read."""
+    lines = content.replace("\r\n", "\n").split("\n")
+    sections = _hub_sections(lines)
+    items = [it for s in sections for it in _section_items(lines, s) if it["text"]]
+    found = bool(sections) and not any(_has_unread_text(lines, s) for s in sections)
+    return found, items
+
+
+def _blocker_label(item):
+    """"BLK-02: Awaiting credentials", without the date and owner fields."""
+    if not item["id"]:
+        return item["text"]
+    rest = item["text"].replace(item["id"], "", 1)
+    fields = [f.strip() for f in re.split(r'\s[·|]\s', rest) if f.strip()]
+    desc = [f for f in fields if not re.match(
+        r'^(opened|last-touched)\s|^(blocks|attributable-to):|^self-gate$', f, re.IGNORECASE)]
+    text = " · ".join(desc).strip(" ·")
+    return f"{item['id']}: {text}" if text else item["id"]
 
 
 _DATE_FORMATS = ("%Y-%m-%d", "%b %d %Y", "%B %d %Y", "%b %d, %Y", "%B %d, %Y")

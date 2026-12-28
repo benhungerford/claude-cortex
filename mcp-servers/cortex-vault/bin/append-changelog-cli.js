@@ -7,13 +7,14 @@
 // the changelog line format — eliminating a drift risk between hook output
 // and the MCP append_changelog tool.
 //
+// An edit already logged in the last 30 minutes is not logged again.
+//
 // Usage:
 //   append-changelog-cli.js <vaultPath> <action> <file> <dest> <note> [--automated]
 //
 // Always exits 0 so hook scripts never block on logging failures.
 
 const fs = require('node:fs');
-const path = require('node:path');
 
 function main() {
   const args = process.argv.slice(2);
@@ -35,9 +36,8 @@ function main() {
   }
 
   try {
-    const { formatChangelogEntry } = require('../lib/changelog-format.js');
-    const entry = formatChangelogEntry({ action, file, dest, note, automated });
-    fs.appendFileSync(path.join(vaultPath, '_changelog.txt'), entry + '\n', 'utf8');
+    const { logChange } = require('../lib/changelog-format.js');
+    logChange(vaultPath, { action, file, dest, note, automated });
   } catch (err) {
     process.stderr.write(`append-changelog-cli failed: ${err.message}\n`);
   }

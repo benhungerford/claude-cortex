@@ -1,62 +1,67 @@
-# Hub Schema — Open Questions & Blockers
+# Hub questions and blockers
 
-The project Context hub (`<Project> — Project Context.md`) stores open questions
-and blockers in **one canonical representation**: a Markdown pipe-table under a
-fixed heading. Every code path that reads or writes this data must use it.
+A project hub (`<Project> — Project Context.md`) keeps its open questions and
+blockers in one of two formats. Cortex reads both and writes each hub in the
+format it already uses. It never converts a hub.
 
-## Canonical format
+## Format 1: table
 
 ```markdown
 ## Open Questions & Blockers
 | # | Question / Blocker | Type | Owner | Status |
 |---|-------------------|------|-------|--------|
-| 1 | Which payment provider? | Question   | Client | Open     |
-| 2 | Stripe sandbox creds    | Dependency | Client | Open     |
-| 3 | Database choice         | Internal   | Ben    | Resolved |
+| 1 | Which payment provider? | Question | Client | Open |
+| 2 | Stripe sandbox creds | Dependency | Client | Open |
 ```
 
-- **Heading** is exactly `## Open Questions & Blockers`.
-- **Columns** are fixed: `# | Question / Blocker | Type | Owner | Status`.
-- An empty hub carries a single placeholder row `| 1 | | | | Open |` (a row
-  with an empty Question is ignored by readers).
+- Columns are found by name, so extra columns and different spacing are fine.
+- A row is a **blocker** when its Type is `Blocker`, `Dependency`, `Internal` or
+  `Unknown`. Any other Type is an open question.
+- A row is closed when its Status starts with a word such as Resolved, Done or
+  Closed (an emoji may come first), or starts with ✅ or 🟢.
+- A new project gets this table with one blank row, which readers ignore.
 
-## Classification rule (every reader uses this)
+## Format 2: lists
 
-A row is a **blocker** when its `Type` is one of `Dependency`, `Internal`,
-`Unknown`. Any other Type (e.g. `Question`, `External`) is an **open question**.
+```markdown
+## Open Questions
+- [ ] **OQ-13** · 2026-04-15 · Can we reuse the OAuth flow?
+- [x] **OQ-12** · 2026-04-08 · Line-sheet format (resolved 2026-04-14)
 
-Rows with an empty `Question` **or** `Status == "Resolved"` (case-insensitive)
-are skipped by readers (they are neither a live question nor a live blocker).
+## Active Blockers
+- **BLK-02** · opened 2026-04-10 · attributable-to: Ashley · Awaiting API credentials
+```
 
-## Resolving (the Blocker-Resolved Rule)
+- `## Blockers` works too, and headings may start with an emoji.
+- An item is closed when it is ticked, struck through, or marked `**Resolved …**`.
+- Numbered lists and plain bullets are read, and new items follow that style.
+- A line such as "None." means there are no items.
 
-Resolving a row **removes it from the table entirely**. Never strikethrough,
-never leave a `Resolved` row behind via the tooling. The resolution is recorded
-in the project `Changelog.md` and `_changelog.txt`. (Hand-authored `Resolved`
-rows in Obsidian are tolerated by readers but the tooling does not create them.)
+## Rules for both
 
-## The one implementation per language
+- A section named "Resolved Blockers" is skipped. A section with "Detail" in its
+  name repeats items listed elsewhere, so it counts only when it is the only one.
+- A section holding loose sentences and no items is reported as unreadable, not
+  as "0 blockers".
+- A new item goes after the last one, above the footer. Its number follows the
+  highest in the hub.
+- If a hub has a question list but no blocker list, the first blocker starts an
+  `## Active Blockers` list beside it.
+- Resolving ticks a checkbox question and adds the answer. It removes a table
+  row, a blocker or a plain bullet. Either way `_changelog.txt` records it.
 
-| Language | Module / function | Role |
+## Where the code is
+
+| Language | Where | Role |
 |---|---|---|
-| JS | `mcp-servers/cortex-vault/lib/hub-schema.js` | `parseQuestionBlockerRows`, `classifyRows`, `addRow`, `resolveRow`, `emptyTable`, `migrateBodyToCanonical` |
-| Python | `hooks/lib/boot-context.py` → `parse_hub` | reads the same table at boot |
+| JS | `mcp-servers/cortex-vault/lib/hub-schema.js` | reads and writes |
+| Python | `hooks/lib/boot-context.py`, `parse_hub_items` | reads, at session start |
 
-`read_hub`, `open_question`, `list_projects`, and `scaffold_project` all route
-through `hub-schema.js`. `parse_hub` mirrors the classification rule above.
+If you change the rules, change both. `tests/run-hook-tests.sh` checks that they
+agree on every file in `tests/fixtures/hubs/`.
 
-**Cross-language guard:** `tests/run-hook-tests.sh` (Test 11) asserts that
-`parse_hub` and `read_hub` extract identical blocker/question sets from the same
-fixture hub. If you change the grammar, update both sides and that test.
+## Converting to the table
 
-## Migration
-
-Legacy hubs used `## Open Questions` + `## Blockers` checkbox lists. Convert
-them with:
-
-```bash
-node mcp-servers/cortex-vault/bin/migrate-hubs.js [vaultPath]          # dry-run
-node mcp-servers/cortex-vault/bin/migrate-hubs.js [vaultPath] --apply  # write
-```
-
-Migration is idempotent: already-canonical hubs are left untouched.
+`node mcp-servers/cortex-vault/bin/migrate-hubs.js [vaultPath] [--apply]` turns
+old checkbox lists without ids into the table. It is optional, and it leaves
+hubs that use `OQ-` or `BLK-` ids alone.

@@ -2,12 +2,9 @@
 
 // update_memory — the real long-term memory write path (W2.7 / T13).
 //
-// Background: the stop hook flushes <plugin-data>/session-cache/pending-memory.json
-// into <vault>/memory.md, but nothing in the repo ever *produced* that queue file,
-// so the global memory.md accumulation path was inert. This tool is the producer:
-// it appends a durable fact straight into memory.md so a stated client preference
-// (the canonical Tier-1 client-preference capture type) survives across sessions on
-// every platform — not just the ones with a working bash+python3 stop hook.
+// Appends a durable fact straight into memory.md, so a stated client preference
+// (the canonical Tier-1 client-preference capture type) survives across sessions
+// on every platform.
 //
 // Guarantees:
 //   - Verbatim-line dedup (whitespace-insensitive) so the same fact isn't restated.

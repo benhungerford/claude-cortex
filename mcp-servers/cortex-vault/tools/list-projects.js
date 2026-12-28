@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { getVaultPath } = require('../lib/vault-path.js');
 const { readFile } = require('../lib/file-ops.js');
 const { extractFrontmatter } = require('../lib/yaml.js');
-const { parseQuestionBlockerRows, classifyRows } = require('../lib/hub-schema.js');
+const { readQuestionsAndBlockers } = require('../lib/hub-schema.js');
 
 /**
  * Walk Work/ tree and collect all Project Context files.
@@ -67,7 +67,7 @@ async function handler(args, vaultOverride) {
     // Apply status filter if provided
     if (status_filter && status !== status_filter) continue;
 
-    const classify = classifyRows(parseQuestionBlockerRows(body));
+    const classify = readQuestionsAndBlockers(body);
     projects.push({
       project: frontmatter.project || null,
       client: frontmatter.client || null,

@@ -24,7 +24,7 @@
 //   * personality and memory are the full files here. In the hook they are
 //     summaries (summarize_personality / summarize_memory in boot-context.py).
 //   * Open Questions & Blockers are parsed via lib/hub-schema.js
-//     (parseQuestionBlockerRows + classifyRows) — the SAME parser read-hub.js
+//     (readQuestionsAndBlockers) — the SAME parser read-hub.js
 //     uses — rather than re-implementing parse_hub's regex. This guarantees
 //     read-side parser agreement (the classification rules are identical).
 //   * cwd resolution reuses lib/registry.js findProjectByCwd (path.normalize
@@ -36,7 +36,7 @@ const path = require('node:path');
 
 const { readFile } = require('../lib/file-ops.js');
 const { loadRegistry, findProjectByCwd } = require('../lib/registry.js');
-const { parseQuestionBlockerRows, classifyRows } = require('../lib/hub-schema.js');
+const { readQuestionsAndBlockers } = require('../lib/hub-schema.js');
 
 const MEMORY_CAP = 100;
 const CHANGELOG_TAIL = 15;
@@ -194,9 +194,7 @@ function parseHub(vault, entry) {
   }
 
   // ── Open Questions & Blockers (shared parser — read-hub parity) ──
-  const { openQuestions, blockers } = classifyRows(
-    parseQuestionBlockerRows(content)
-  );
+  const { openQuestions, blockers } = readQuestionsAndBlockers(content);
   result.open_questions = openQuestions;
   result.blockers = blockers;
 

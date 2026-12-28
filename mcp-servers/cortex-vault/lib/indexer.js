@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const { openDb } = require('./search-db.js');
+const { openDb, indexCount } = require('./search-db.js');
+const { splitPassages, pathWords } = require('./word-search.js');
 const { embed } = require('./embeddings.js');
 
 const EXCLUDED_DIRS = new Set(['_Templates', 'Archives', '.cortex', 'node_modules']);
@@ -94,6 +95,30 @@ function buildScopeMatcher(includePaths) {
   };
 }
 
+function deleteNote(db, id) {
+  const rowid = BigInt(id);
+  db.prepare('DELETE FROM vec_notes WHERE rowid=?').run(rowid);
+  deleteWords(db, id);
+  db.prepare('DELETE FROM notes WHERE id=?').run(id);
+}
+
+function deleteWords(db, id) {
+  db.prepare('DELETE FROM note_words WHERE rowid=?').run(BigInt(id));
+  db.prepare('DELETE FROM passage_words WHERE rowid IN (SELECT id FROM passages WHERE note_id=?)').run(id);
+  db.prepare('DELETE FROM passages WHERE note_id=?').run(id);
+}
+
+function writeWords(db, id, relPath, content) {
+  deleteWords(db, id);
+  const title = pathWords(toPosix(relPath));
+  db.prepare('INSERT INTO note_words(rowid, title, body) VALUES (?, ?, ?)').run(BigInt(id), title, content);
+  const addPassage = db.prepare('INSERT INTO passages(note_id) VALUES (?)');
+  const addWords = db.prepare('INSERT INTO passage_words(rowid, title, body) VALUES (?, ?, ?)');
+  for (const text of splitPassages(content)) {
+    addWords.run(BigInt(addPassage.run(id).lastInsertRowid), title, text);
+  }
+}
+
 async function upsertNote(db, vaultPath, relPath, stat, content) {
   const { frontmatter, body } = parseFrontmatter(content);
   const title = extractTitle(frontmatter, body, relPath);
@@ -104,33 +129,41 @@ async function upsertNote(db, vaultPath, relPath, stat, content) {
     .get(toPosix(relPath));
 
   if (existing && existing.hash === hash) {
-    return 'skipped';
+    // Same text. Record the new mtime so it isn't re-read next time, and add
+    // the words if this index was built before word search existed.
+    const hasWords = db.prepare('SELECT 1 FROM passages WHERE note_id=? LIMIT 1').get(existing.id);
+    db.transaction(() => {
+      db.prepare('UPDATE notes SET mtime=? WHERE id=?').run(stat.mtimeMs, existing.id);
+      if (!hasWords) writeWords(db, existing.id, relPath, content);
+    })();
+    return hasWords ? 'skipped' : 'indexed';
   }
 
   const embedInput = body.trim().length > 0 ? body : title;
   const vector = await embed(embedInput);
 
-  const now = Date.now();
-  let id;
-  if (existing) {
-    db.prepare(
-      'UPDATE notes SET mtime=?, hash=?, title=?, updated=? WHERE id=?'
-    ).run(stat.mtimeMs, hash, title, now, existing.id);
-    id = existing.id;
-    db.prepare('DELETE FROM vec_notes WHERE rowid=?').run(BigInt(id));
-  } else {
-    const info = db
-      .prepare(
-        'INSERT INTO notes(path, mtime, hash, title, updated) VALUES (?, ?, ?, ?, ?)'
-      )
-      .run(toPosix(relPath), stat.mtimeMs, hash, title, now);
-    id = Number(info.lastInsertRowid);
-  }
-
-  db.prepare('INSERT INTO vec_notes(rowid, embedding) VALUES (?, ?)').run(
-    BigInt(id),
-    vector
-  );
+  db.transaction(() => {
+    const now = Date.now();
+    // Re-read the row: another process may have indexed it during the embed.
+    const row = db.prepare('SELECT id FROM notes WHERE path=?').get(toPosix(relPath));
+    let id;
+    if (row) {
+      id = row.id;
+      db.prepare(
+        'UPDATE notes SET mtime=?, hash=?, title=?, updated=? WHERE id=?'
+      ).run(stat.mtimeMs, hash, title, now, id);
+      db.prepare('DELETE FROM vec_notes WHERE rowid=?').run(BigInt(id));
+    } else {
+      const info = db
+        .prepare(
+          'INSERT INTO notes(path, mtime, hash, title, updated) VALUES (?, ?, ?, ?, ?)'
+        )
+        .run(toPosix(relPath), stat.mtimeMs, hash, title, now);
+      id = Number(info.lastInsertRowid);
+    }
+    db.prepare('INSERT INTO vec_notes(rowid, embedding) VALUES (?, ?)').run(BigInt(id), vector);
+    writeWords(db, id, relPath, content);
+  }).immediate();
 
   return 'indexed';
 }
@@ -165,12 +198,9 @@ async function indexVault(vaultPath, opts = {}) {
     // Remove rows for files that no longer exist
     const allPaths = db.prepare('SELECT id, path FROM notes').all();
     let removed = 0;
-    const delNote = db.prepare('DELETE FROM notes WHERE id=?');
-    const delVec = db.prepare('DELETE FROM vec_notes WHERE rowid=?');
     for (const row of allPaths) {
       if (!seen.has(row.path)) {
-        delVec.run(BigInt(row.id));
-        delNote.run(row.id);
+        db.transaction(() => deleteNote(db, row.id))();
         removed++;
       }
     }
@@ -196,8 +226,7 @@ async function indexOne(vaultPath, relPath) {
     if (!fs.existsSync(abs)) {
       const row = db.prepare('SELECT id FROM notes WHERE path=?').get(normalized);
       if (row) {
-        db.prepare('DELETE FROM vec_notes WHERE rowid=?').run(BigInt(row.id));
-        db.prepare('DELETE FROM notes WHERE id=?').run(row.id);
+        db.transaction(() => deleteNote(db, row.id))();
         return { status: 'removed', path: normalized };
       }
       return { status: 'missing', path: normalized };
@@ -211,9 +240,59 @@ async function indexOne(vaultPath, relPath) {
   }
 }
 
+// What changed on disk since each note was indexed. Compares every note's own
+// mtime, so edits made by hand in Obsidian count too.
+function findChanges(vaultPath, db) {
+  const known = new Map(
+    db.prepare(`SELECT id, path, mtime,
+        EXISTS (SELECT 1 FROM passages p WHERE p.note_id = notes.id) AS has_words
+      FROM notes`).all().map((r) => [r.path, r])
+  );
+  const changed = [];
+  for (const relPath of walk(vaultPath)) {
+    const key = toPosix(relPath);
+    const row = known.get(key);
+    known.delete(key);
+    let stat;
+    try {
+      stat = fs.statSync(path.join(vaultPath, relPath));
+    } catch {
+      continue;
+    }
+    if (!row || row.mtime !== stat.mtimeMs || !row.has_words) changed.push({ relPath, stat });
+  }
+  return { changed, removed: [...known.values()] };
+}
+
+function autoReindexDisabled() {
+  return ['1', 'true', 'yes'].includes(process.env.CORTEX_NO_AUTO_REINDEX);
+}
+
+// Bring the index up to date before a search. Returns { empty } when it was
+// never built, { healed } when it was refreshed, { stale } when it is behind
+// and refreshing is off or failed. Set CORTEX_NO_AUTO_REINDEX=1 to turn it off.
+async function refreshIndex(vaultPath, db) {
+  if (indexCount(db) === 0) return { empty: true };
+  const { changed, removed } = findChanges(vaultPath, db);
+  if (changed.length === 0 && removed.length === 0) return {};
+  if (autoReindexDisabled()) return { stale: true };
+  try {
+    for (const { relPath, stat } of changed) {
+      const content = fs.readFileSync(path.join(vaultPath, relPath), 'utf8');
+      await upsertNote(db, vaultPath, relPath, stat, content);
+    }
+    for (const row of removed) db.transaction(() => deleteNote(db, row.id))();
+    return { healed: true };
+  } catch (e) {
+    process.stderr.write(`[cortex-vault] auto-reindex skipped: ${e.message}\n`);
+    return { stale: true };
+  }
+}
+
 module.exports = {
   indexVault,
   indexOne,
+  refreshIndex,
   isExcludedPath,
   parseFrontmatter,
   extractTitle,

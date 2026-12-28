@@ -26,11 +26,9 @@ claude-cortex/
 │   ├── cortex-extend/         # create custom companion skills
 │   └── cortex-daily/          # generate copy-paste Claude Routine prompt for daily pipeline
 ├── commands/                # 8 slash commands (cortex-capture, cortex-status, cortex-index, etc.)
-├── hooks/                   # 4 lifecycle hooks
+├── hooks/                   # 2 lifecycle hooks
 │   ├── session-start        # vault context + trigger phrase cache
-│   ├── post-tool-use        # auto-log vault writes + re-embed edited notes
-│   ├── user-prompt-submit   # route trigger phrases to skills
-│   └── stop                 # flush pending memory on session end
+│   └── post-tool-use        # log vault writes + re-index edited notes
 ├── mcp-servers/
 │   └── cortex-vault/        # 16-tool MCP server (conventions + semantic search)
 ├── workflows/               # detailed playbooks for skill internals
@@ -38,6 +36,7 @@ claude-cortex/
 ├── scripts/
 │   ├── install-cli.sh       # install into Claude Code
 │   └── install-desktop.sh   # install into Claude Desktop / Cowork
+├── evals/                   # 8 graded jobs, plus checks to run on a copy of your vault
 └── tests/                   # hook test runner + behavioral scenarios
 ```
 
@@ -141,11 +140,13 @@ Custom skills get full access to Cortex's 17 MCP tools, vault conventions, and a
 
 ---
 
-## Semantic search
+## Search
 
-As of v1.3.0, Cortex ships with local semantic search over your vault.
+Search runs locally over your whole vault.
 
-**What it does:** finds notes by meaning, not just keywords. A query for "checkout abandonment" will surface notes talking about "cart drop-off" — even if they share no words.
+**What it does:** looks for the exact words first, anywhere in a note, then for notes close in meaning. When neither finds a good match, it returns nothing instead of guessing. Results quote the matching passage.
+
+**It stays current.** Each search first checks which notes changed since the last one, including edits you made by hand in Obsidian, and indexes only those.
 
 **How it works:** Cortex embeds each `.md` note into a 384-dimensional vector using the `all-MiniLM-L6-v2` model (runs locally in Node via `@huggingface/transformers`). Vectors live in a SQLite + `sqlite-vec` database at `{your vault}/.cortex/search.db`. No API key, no cloud, no vault data ever leaves your machine.
 

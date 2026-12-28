@@ -369,9 +369,14 @@ class TestL3Budget(unittest.TestCase):
 
 
 class TestHubEdgeCases(TestHubFormats):
-    def test_active_blockers_without_blk_ids_is_unparsed(self):
-        h = self.parse("# P\n\n## Active Blockers\n\n| # | Blocker |\n|---|---|\n| 1 | Waiting |\n- loose bullet\n")
+    def test_active_blockers_as_loose_sentences_is_unparsed(self):
+        h = self.parse("# P\n\n## Active Blockers\n\nWaiting on the client for copy.\n")
         self.assertFalse(h["parsed"]["blockers"])
+
+    def test_active_blockers_without_blk_ids_are_read(self):
+        h = self.parse("# P\n\n## Active Blockers\n\n| # | Blocker |\n|---|---|\n| 1 | Waiting |\n- loose bullet\n")
+        self.assertTrue(h["parsed"]["blockers"])
+        self.assertEqual(h["blockers"], ["Waiting", "loose bullet"])
 
     def test_emoji_open_questions_heading(self):
         h = self.parse("# P\n\n## ❓ Open Questions\n\n- [ ] **OQ-1** · 2026-04-15 · Q one\n- [ ] Q two\n")

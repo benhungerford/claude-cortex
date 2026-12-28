@@ -35,20 +35,20 @@ Every write also gets a `_changelog.txt` line, in the format the vault's `.claud
 
 **Conflicts.** Before writing, compare the new information with what the target file says. If it contradicts it, stop and show the user what the new information says, what the file says, and the file path. Write only after they choose. When the new decision wins, the Changelog entry names what it replaced, e.g. `Switched from Braintree to Stripe; supersedes the 2026-03-15 decision.` If a hub Quick Links title shares keywords with the decision, read that sub-note too, because the contradiction may live there.
 
-**Resolved blockers are removed, not struck through.** Delete the row from the hub table (`open_question` with `action: resolve` does this), renumber if the rows are numbered, and record the resolution in the Changelog. The Changelog is the permanent record; the hub table stays short.
+**Resolved blockers are removed, not struck through.** `open_question` with `action: resolve` removes the row or list item; then record the resolution in the Changelog. The Changelog is the permanent record; the hub stays short. A resolved question in a checkbox list is ticked with its answer instead.
 
 **Read only what you will change.** Logging a decision to the hub means reading the hub and Changelog, not every sub-note.
 
 **Bump `updated:`** on every file you modify. If the frontmatter won't parse, make the content change and tell the user the YAML needs fixing.
 
-**Block IDs.** Decisions in the hub's `## Key Decisions` get a `^dec-YYYY-MM-DD-n` block ID, and the Changelog entry links to it as `[[<Project> — Project Context#^dec-YYYY-MM-DD-n]]`. Other Obsidian syntax rules are in `references/obsidian-syntax.md`; the Open Questions table format never changes (`references/hub-schema.md`).
+**Block IDs.** Decisions in the hub's `## Key Decisions` get a `^dec-YYYY-MM-DD-n` block ID, and the Changelog entry links to it as `[[<Project> — Project Context#^dec-YYYY-MM-DD-n]]`. Other Obsidian syntax rules are in `references/obsidian-syntax.md`; questions and blockers keep the format the hub already uses, a table or lists (`references/hub-schema.md`).
 
 ## When something is unclear
 
 - Project unclear: ask once which project, then write.
 - "Log that" with an unclear "that": ask which part.
 - Target file missing: offer to scaffold it; don't create it unasked.
-- Resolved blocker not in the table: ask whether to log the resolution in the Changelog only.
+- Resolved blocker not in the hub: ask whether to log the resolution in the Changelog only.
 - Project doesn't exist: hand off to `cortex-ingest-project`.
 - A write fails partway: undo the writes from this run, log the rollback, and say so.
 
