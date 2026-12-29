@@ -189,4 +189,22 @@ describe('register_repo tool', () => {
     assert.equal(parsed.action, 'noop');
     assert.equal(parsed.project.repo_paths.length, 1);
   });
+
+  test('fills extra repo fields only when the registry uses them, and logs an update', async () => {
+    fs.mkdirSync(path.join(repoDir, '.git'));
+    const other = { id: 'p0', vault_path: 'Work/Bar', context_file: 'Bar.md', repo_paths: ['/old'], repo_kind: 'worktree', has_cortex_log: true };
+    saveRegistry(vault, { schema_version: 1, projects: [other] });
+    await registerRepo.handler({ project_id: 'p1', vault_path: 'Work/Foo', context_file: 'Foo.md', repo_path: repoDir }, vault);
+    const [kept, added] = loadRegistry(vault).projects;
+    assert.deepEqual(kept, other);
+    assert.equal(added.repo_kind, 'git');
+    assert.equal(added.has_cortex_log, false);
+    assert.match(fs.readFileSync(path.join(vault, '_changelog.txt'), 'utf8'), /\] UPDATED .*registry\.json/);
+  });
+
+  test('a plain registry gains no extra fields, and a new one is logged as created', async () => {
+    await registerRepo.handler({ project_id: 'p1', vault_path: 'Work/Foo', context_file: 'Foo.md', repo_path: repoDir }, vault);
+    assert.deepEqual(Object.keys(loadRegistry(vault).projects[0]), ['id', 'vault_path', 'context_file', 'repo_paths']);
+    assert.match(fs.readFileSync(path.join(vault, '_changelog.txt'), 'utf8'), /\] CREATED .*registry\.json/);
+  });
 });

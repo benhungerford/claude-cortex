@@ -439,6 +439,7 @@ module.exports = {
   TABLE_HEADER,
   TABLE_DIVIDER,
   BLOCKER_TYPES,
+  isBlockerType: (type) => BLOCKER_TYPES_LOWER.has(String(type || '').toLowerCase()),
   emptyTable,
   parseHubItems,
   readQuestionsAndBlockers,

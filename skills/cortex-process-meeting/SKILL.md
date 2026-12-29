@@ -27,7 +27,7 @@ Cortex MCP tools are named `mcp__plugin_claude-cortex_cortex-vault__<tool>`. Use
 
 **Threading** follows the vault's `.claude/rules/meeting-threading.md`: a series is 3+ notes in the same folder sharing the title after the date. Link the new note to the most recent existing one (even across a skipped week) with `*Previous:*`/`*Next:*`, keeping any `*Related:*` line. Cross-project meetings get `*Related:*`, not thread links.
 
-**Handoff.** Send all extracted decisions, blockers, and scope changes to `cortex-update-context` in one batch, so the user sees one confirmation. If someone changed their mind mid-meeting, send only the final decision and note the pivot in the meeting note. Action items stay in the meeting note.
+**Handoff.** Send all extracted decisions, blockers, and scope changes to `cortex-update-context` in one batch, so the user sees one confirmation. If someone changed their mind mid-meeting, send only the final decision and note the pivot in the meeting note. Action items stay in the meeting note. If the client folder keeps its own list of open items, add anything new the client owes there too.
 
 **Ask once** if the project is unclear ("Which project does this meeting belong to?"), or the client for a client-level meeting.
 
@@ -44,6 +44,5 @@ Before you report done:
 
 1. Run `validate_frontmatter` on the new meeting note and on every note you edited (the previous note in the series, hubs).
 2. Confirm the folder's `_MOC.md` lists the note as `[[<exact filename without .md>]]`, and that any `*Previous:*` link names a file that exists.
-3. Show the result in one short table: file, frontmatter valid, MOC entry.
 
-If a check fails, fix it and run the check again. Then announce, e.g. `Filed 2026-04-08 FKT Standup, threaded after 2026-04-01; 2 decisions sent to the hub.` Say `(first in this series)` or `No decisions or blockers found` when that's the case.
+If a check fails, fix it and run the check again. Don't report checks that passed. Announce in a sentence or two, e.g. `Filed 2026-04-08 FKT Standup, threaded after 2026-04-01; 2 decisions sent to the hub.` Say `(first in this series)` or `No decisions or blockers found` when that's the case.

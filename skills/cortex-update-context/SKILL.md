@@ -58,6 +58,5 @@ Before you report done:
 
 1. Run `validate_frontmatter` on every note you created or edited.
 2. For each new note, confirm its folder's `_MOC.md` lists it as `[[<exact filename without .md>]]`.
-3. Show the result in one short table: file, frontmatter valid, MOC entry.
 
-If a check fails, fix it and run the check again. Then announce in one line which files changed, e.g. `Updated FKT: cart moved to Rebuy in Tech Stack; logged to Changelog.`
+If a check fails, fix it and run the check again. Don't report checks that passed. Announce in a sentence or two what changed and in which files, e.g. `Updated FKT: cart moved to Rebuy in Tech Stack; logged to Changelog.`

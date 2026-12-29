@@ -30,6 +30,10 @@ Cortex MCP tools are named `mcp__plugin_claude-cortex_cortex-vault__<tool>`. Use
 
 **Brief content.** A pasted brief keeps its structure in the hub Overview; key facts become frontmatter properties; any decision already in the brief goes into `## Key Decisions` with a `^dec-YYYY-MM-DD-n` block ID (see `references/obsidian-syntax.md`).
 
+**Stay inside the project.** Outside the new folder, change only the parent MOC and notes the user or the vault's rules say to update. Never edit `.claude/rules/`; suggest the change instead.
+
+**Record only what the input says.** An assigned task is not a started one.
+
 **Names that aren't filesystem-safe:** slugify the folder name, keep the original as the hub's `project:` value and H1.
 
 Folder layout, required project files, and frontmatter follow the vault's own `.claude/rules/vault-structure.md` and `frontmatter-and-tags.md` when the vault has them; otherwise `references/vault-conventions.md`.
@@ -48,6 +52,5 @@ Before you report done:
 
 1. Run `validate_frontmatter` on every file you created.
 2. Confirm the parent MOC lists the new project and the project `_MOC.md` lists the hub, each sub-note, and Changelog, with link text matching the filenames.
-3. Show the result in one short table: file, frontmatter valid, MOC entry.
 
-If a check fails, fix it and run the check again before the announcement.
+If a check fails, fix it and run the check again. Don't report checks that passed. Announce in a few sentences what you created, and name every existing note you changed.

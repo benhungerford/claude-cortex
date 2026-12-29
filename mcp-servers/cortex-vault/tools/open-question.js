@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { getVaultPath, resolveInsideVault, VaultPathError } = require('../lib/vault-path.js');
 const { readFile } = require('../lib/file-ops.js');
 const { logChange } = require('../lib/changelog-format.js');
-const { addRow, resolveRow } = require('../lib/hub-schema.js');
+const { addRow, resolveRow, isBlockerType } = require('../lib/hub-schema.js');
 const { updateFileAtomic, ConcurrencyError } = require('../lib/file-ops.js');
 
 function todayDateStr() {
@@ -154,7 +154,7 @@ async function handler(args, vaultOverride) {
 
   // Append changelog entry via the shared logger.
   const noteText = action === 'add'
-    ? `Added open question: "${text}"`
+    ? `Added ${isBlockerType(type) ? 'blocker' : 'open question'}: "${text}"`
     : `${closed.ticked ? 'Resolved' : 'Resolved & removed'} "${closed.closed}": ${resolution}`;
   logChange(vault, {
     action: 'UPDATED',

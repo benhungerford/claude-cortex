@@ -8,6 +8,8 @@
 - **The search index keeps itself current.** Edits made by hand in Obsidian are picked up. It used to notice only changes that reached `_changelog.txt`.
 - **Two hooks removed.** `user-prompt-submit` read the wrong field, so it never fired. `stop` forced an extra reply after each turn that wrote to the vault. Skills still trigger from their descriptions, and `update_memory` still saves to `memory.md`.
 - **Fewer repeated log lines.** An edit is logged once per file in 30 minutes, and an entry with a real note replaces the automatic one. Overwriting a note is logged as UPDATED. Vaults reached through a symlink, and very large notes, are now logged.
+- **Registering a repo.** `register_repo` fills in `repo_kind` and `has_cortex_log` when the vault's registry already uses them, and logs a change to an existing registry as UPDATED.
+- **Shorter confirmations.** Skills say in a sentence or two what changed, instead of ending with a table of checks. New blockers are logged as blockers. Ingest stays out of the vault's rules and unrelated notes.
 - **Evals.** `evals/` holds eight graded jobs on a made-up vault, and two checks to run on a copy of your own. See `evals/README.md`.
 
 ## v2.0.0 — 2026-11-21

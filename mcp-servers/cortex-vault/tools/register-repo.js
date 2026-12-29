@@ -17,6 +17,20 @@ function err(text) {
   return { content: [{ type: 'text', text }], isError: true };
 }
 
+// Some vaults record more about each repo. Fill those fields only where the
+// registry already uses them.
+const REPO_FIELDS = {
+  repo_kind: (repo) => (fs.existsSync(path.join(repo, '.git')) ? 'git' : 'worktree'),
+  has_cortex_log: (repo) => fs.existsSync(path.join(repo, '.cortex')),
+};
+
+function fillRepoFields(registry, project, repoPath) {
+  for (const [field, read] of Object.entries(REPO_FIELDS)) {
+    const used = registry.projects.some((p) => p !== project && field in p);
+    if (used && !(field in project)) project[field] = read(repoPath);
+  }
+}
+
 async function handler(args, vaultOverride) {
   const { project_id, vault_path, context_file, repo_path } = args;
 
@@ -89,11 +103,13 @@ async function handler(args, vaultOverride) {
   }
 
   if (action !== 'noop') {
+    const isNew = !fs.existsSync(canonicalPath(vault));
+    fillRepoFields(registry, project, repo_path);
     saveRegistry(vault, registry);
 
     // Log via the shared changelog formatter (single chokepoint).
     const entry = formatChangelogEntry({
-      action: 'CREATED',
+      action: isNew ? 'CREATED' : 'UPDATED',
       file: 'registry.json',
       dest: '.claude/cortex/',
       note: `Registered repo ${repo_path} against project ${project_id}`

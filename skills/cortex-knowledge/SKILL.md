@@ -42,6 +42,5 @@ Before you report done:
 
 1. Run `validate_frontmatter` on the article and on the project note you linked from.
 2. Confirm `Knowledge Base/_MOC.md` lists the article as `[[<exact filename without .md>]]`, and that the back-link from the project resolves to the article's filename.
-3. Show the result in one short table: file, frontmatter valid, MOC entry.
 
-If a check fails, fix it and run the check again. Then confirm in one line: `Extracted "<topic>" to Knowledge Base; linked from <Project>.`
+If a check fails, fix it and run the check again. Don't report checks that passed. Confirm in a sentence or two, naming every note you changed: `Extracted "<topic>" to Knowledge Base; linked from <Project>.`

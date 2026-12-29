@@ -25,10 +25,11 @@ If the stub and registry disagree, the registry wins. Design notes: `references/
 
 ## Tools
 
-Cortex MCP tools are named `mcp__plugin_claude-cortex_cortex-vault__<tool>`. `register_repo` updates the registry and refuses a path another project already owns. `find_project_by_cwd` does the walk-up lookup. `list_projects` gives candidates for fuzzy matching. Log with `append_changelog`.
+Cortex MCP tools are named `mcp__plugin_claude-cortex_cortex-vault__<tool>`. `register_repo` updates the registry and refuses a path another project already owns. `find_project_by_cwd` does the walk-up lookup. `list_projects` gives candidates for fuzzy matching. `register_repo` logs its own change; log a new stub with `append_changelog`.
 
 ## Rules
 
+- If the vault's registry entries carry `repo_kind` or `has_cortex_log`, `register_repo` fills them in. Mention any other field the existing entries have and the new one lacks.
 - Matching is by filesystem path, not git, so plain folders (a WordPress install, a design asset folder) work. The longest matching ancestor wins; two entries matching the same path is a data problem worth a warning.
 - Never replace an existing `CLAUDE.md` without asking. Show its first 20 lines and offer yes / no / show full diff.
 - Backfill writes stubs into many repos, so every one needs the user's Y, n, or skip. Show at most 10 at a time.
@@ -45,6 +46,5 @@ Before you report done:
 1. Confirm `registry.json` parses and contains each `repo_path` you registered under the right project id, with `vault_path` and `context_file` pointing at a hub file that exists.
 2. Confirm each stub you wrote exists and starts with `# Cortex-managed repo`.
 3. Run `validate_frontmatter` on any vault note you touched (normally none).
-4. Show the result in one short table: repo, project, registry entry, stub.
 
-If a check fails, fix it and run the check again before confirming.
+If a check fails, fix it and run the check again. Don't report checks that passed. Confirm in a sentence or two: the repo, its project, and what happened to the stub.
